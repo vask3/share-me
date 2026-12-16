@@ -1,155 +1,382 @@
 <!doctype html>
 <html lang="bg">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>GroupPot USDC — Base Sepolia</title>
-<style>
-  body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; background: #0f172a; color: #e2e8f0; }
-  button, input { padding: .55rem .75rem; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; margin: .25rem 0; }
-  button { background: #2563eb; border-color: #3b82f6; cursor: pointer; }
-  .card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem; margin: 1rem 0; }
-  code { word-break: break-all; color: #93c5fd; }
-</style>
-
-<h1>GroupPot USDC</h1>
-<div class="card">
-  <div>Contract: <code id="contractAddr">0x80f45DD1C2ADfeCe05d4Ce516A6a4A2bFa043952</code></div>
-  <div>Network: <strong>Base Sepolia (84532)</strong></div>
-  <div>Account: <code id="account">Not connected</code></div>
-  <button id="connectBtn">Connect MetaMask</button>
-</div>
-
-<div class="card">
-  <h2>Create Expense (USDC)</h2>
-  <input id="title" placeholder="Title (e.g. Pizza)" style="width:100%"><br>
-  <input id="recipient" placeholder="Recipient 0x..." style="width:100%"><br>
-  <input id="amountUsdc" placeholder="Amount in USDC (e.g. 10.5)" style="width:100%"><br>
-  <button id="createBtn">Propose Expense</button>
-</div>
-
-<div class="card">
-  <h2>Expense Actions by ID</h2>
-  <input id="expenseId" type="number" min="0" value="0" style="width:120px">
-  <button id="approveBtn">Approve</button>
-  <button id="executeBtn">Execute</button>
-  <button id="inspectBtn">Read Expense</button>
-  <pre id="output" style="white-space:pre-wrap;margin-top:.75rem"></pre>
-</div>
-
-<script type="module">
-  import { ethers } from "https://cdn.jsdelivr.net/npm/ethers@6.13.4/+esm";
-
-  const CONTRACT_ADDRESS = "0x80f45DD1C2ADfeCe05d4Ce516A6a4A2bFa043952";
-  const USDC_ADDRESS = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
-  const BASE_SEPOLIA_HEX = "0x14a34"; // 84532
-
-  // Провери дали имената и параметрите съвпадат с твоя GroupPotUSDC.sol
-  const ABI = [
-    "function usdc() view returns (address)",
-    "function creator() view returns (address)",
-    "function expenses(uint256) view returns (string title, address recipient, uint256 amount, uint256 approvals, bool executed)",
-    "function createExpense(string title, address recipient, uint256 amount) returns (uint256)",
-    "function approveExpense(uint256 expenseId)",
-    "function executeExpense(uint256 expenseId)"
-  ];
-
-  const ERC20_ABI = [
-    "function approve(address spender, uint256 amount) returns (bool)",
-    "function allowance(address owner, address spender) view returns (uint256)",
-    "function balanceOf(address account) view returns (uint256)"
-  ];
-
-  let provider, signer, contract;
-  const out = (msg) => { document.getElementById("output").textContent = msg; };
-
-  async function ensureBaseSepolia() {
-    if (!window.ethereum) throw new Error("MetaMask is not installed.");
-    const chainId = await window.ethereum.request({ method: "eth_chainId" });
-    if (chainId !== BASE_SEPOLIA_HEX) {
-      await window.ethereum.request({
-        method: "wallet_switchEthereumChain",
-        params: [{ chainId: BASE_SEPOLIA_HEX }]
-      });
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>GroupPot USDC — Base Sepolia</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 820px;
+      margin: 2rem auto;
+      padding: 0 1rem 3rem;
+      background: #0b1120;
+      color: #e2e8f0;
+      line-height: 1.45;
     }
-  }
-
-  document.getElementById("connectBtn").onclick = async () => {
-    try {
-      await ensureBaseSepolia();
-      provider = new ethers.BrowserProvider(window.ethereum);
-      await provider.send("eth_requestAccounts", []);
-      signer = await provider.getSigner();
-      contract = new ethers.Contract(CONTRACT_ADDRESS, ABI, signer);
-      document.getElementById("account").textContent = await signer.getAddress();
-      out("Connected to Base Sepolia.");
-    } catch (e) {
-      out(e.message || String(e));
+    h1 { margin: 0 0 .25rem; font-size: 1.75rem; }
+    h2 { margin: 0 0 .75rem; font-size: 1.15rem; color: #93c5fd; }
+    .sub { color: #94a3b8; margin-bottom: 1.25rem; font-size: .95rem; }
+    .card {
+      background: #111827;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 1rem 1.15rem;
+      margin-bottom: 1rem;
     }
-  };
-
-  document.getElementById("createBtn").onclick = async () => {
-    try {
-      if (!contract) throw new Error("Connect wallet first.");
-      const title = document.getElementById("title").value.trim();
-      const recipient = document.getElementById("recipient").value.trim();
-      const amount = ethers.parseUnits(document.getElementById("amountUsdc").value.trim(), 6); // USDC има 6 десетични знака
-      const tx = await contract.createExpense(title, recipient, amount);
-      out("Sending tx: " + tx.hash);
-      await tx.wait();
-      out("Expense created! Tx: " + tx.hash);
-    } catch (e) {
-      out(e.message || String(e));
+    .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: .75rem; margin-top: .75rem; }
+    .stat { background: #0b1120; border: 1px solid #1e293b; border-radius: 8px; padding: .65rem .8rem; }
+    .stat-label { font-size: .78rem; color: #94a3b8; }
+    .stat-val { font-size: 1.05rem; font-weight: 600; color: #f8fafc; margin-top: .15rem; }
+    input, button {
+      padding: .55rem .75rem;
+      border-radius: 7px;
+      border: 1px solid #334155;
+      font-size: .92rem;
     }
-  };
-
-  document.getElementById("approveBtn").onclick = async () => {
-    try {
-      if (!contract) throw new Error("Connect wallet first.");
-      const id = Number(document.getElementById("expenseId").value);
-      const tx = await contract.approveExpense(id);
-      await tx.wait();
-      out("Approved expense #" + id);
-    } catch (e) {
-      out(e.message || String(e));
+    input {
+      width: 100%;
+      background: #0b1120;
+      color: #f8fafc;
+      margin-bottom: .5rem;
     }
-  };
+    button {
+      background: #2563eb;
+      border-color: #3b82f6;
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: #1d4ed8; }
+    button.secondary { background: #1e293b; border-color: #475569; }
+    button.secondary:hover { background: #334155; }
+    .row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+    code { word-break: break-all; color: #7dd3fc; font-size: .85rem; }
+    pre {
+      background: #0b1120;
+      border: 1px solid #1e293b;
+      border-radius: 8px;
+      padding: .75rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: .84rem;
+      margin: .5rem 0 0;
+    }
+    .expense-item {
+      border: 1px solid #1e293b;
+      background: #0b1120;
+      border-radius: 8px;
+      padding: .7rem .85rem;
+      margin-bottom: .6rem;
+    }
+  </style>
+</head>
+<body>
+  <h1>GroupPot USDC</h1>
+  <div class="sub">Групова хазна с USDC върху <strong>Base Sepolia (Chain ID: 84532)</strong></div>
 
-  document.getElementById("executeBtn").onclick = async () => {
-    try {
-      if (!contract) throw new Error("Connect wallet first.");
-      const id = Number(document.getElementById("expenseId").value);
-      const usdc = new ethers.Contract(USDC_ADDRESS, ERC20_ABI, signer);
-      const exp = await contract.expenses(id);
-      const ownerAddr = await signer.getAddress();
-      const currentAllowance = await usdc.allowance(ownerAddr, CONTRACT_ADDRESS);
-      if (currentAllowance < exp.amount) {
-        const appTx = await usdc.approve(CONTRACT_ADDRESS, exp.amount);
-        out("Approving USDC allowance... " + appTx.hash);
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <div>
+        <div>Contract: <code id="contractAddr">0x80f45DD1C2ADfeCe05d4Ce516A6a4A2bFa043952</code></div>
+        <div>USDC: <code>0x036CbD53842c5426634e7929541eC2318f3dCF7e</code></div>
+        <div>Account: <code id="account">Not connected</code> (<span id="memberBadge">неизвестен статус</span>)</div>
+      </div>
+      <div class="row">
+        <button id="connectBtn">Connect MetaMask</button>
+        <button id="refreshBtn" class="secondary">Refresh</button>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat">
+        <div class="stat-label">Safe Vault (90%)</div>
+        <div class="stat-val" id="safeVault">— USDC</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Game Pot (10% + bids)</div>
+        <div class="stat-val" id="gamePot">— USDC</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Members</div>
+        <div class="stat-val" id="membersCount">—</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Your USDC Balance</div>
+        <div class="stat-val" id="usdcBal">— USDC</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h2>1. Членство и внасяне (90/10)</h2>
+      <div class="row" style="margin-bottom:.65rem">
+        <button id="joinBtn">Join Group</button>
+      </div>
+      <input id="newMemberAddr" placeholder="Add member address (0x...)">
+      <button id="addMemberBtn" class="secondary" style="margin-bottom:.85rem">Add Member</button>
+
+      <input id="depositAmount" placeholder="Deposit USDC (e.g. 10)" inputmode="decimal">
+      <button id="depositBtn">Approve &amp; Deposit USDC</button>
+    </div>
+
+    <div class="card">
+      <h2>2. Мини-игра: „Крал на хазната“</h2>
+      <div>Current King: <code id="currentKing">—</code></div>
+      <div>Current Bid: <strong id="kingBid">— USDC</strong></div>
+      <div>Deadline: <span id="kingDeadline">—</span></div>
+      <div style="margin-top:.6rem">
+        <input id="bidAmount" placeholder="New bid in USDC (must be > current bid)" inputmode="decimal">
+        <div class="row">
+          <button id="claimThroneBtn">Approve &amp; Claim Throne</button>
+          <button id="claimPrizeBtn" class="secondary">Claim King Prize</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h2>3. Предложи разход</h2>
+      <input id="expTitle" placeholder="Title (e.g. Pizza for team)">
+      <input id="expRecipient" placeholder="Recipient address (0x...)">
+      <input id="expAmount" placeholder="Amount in USDC (e.g. 5)" inputmode="decimal">
+      <button id="proposeBtn">Propose Expense</button>
+    </div>
+
+    <div class="card">
+      <h2>4. Гласуване и изпълнение (>50% одобрения)</h2>
+      <input id="expIdInput" type="number" min="0" value="0" placeholder="Expense ID">
+      <div class="row">
+        <button id="approveExpBtn">Approve Expense</button>
+        <button id="loadExpensesBtn" class="secondary">Load All Expenses</button>
+      </div>
+      <div id="expensesList" style="margin-top:.75rem"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Log / Status</h2>
+    <pre id="log">Ready.</pre>
+  </div>
+
+  <script type="module">
+    import { ethers } from "https://cdn.jsdelivr.net/npm/ethers@6.13.4/+esm";
+
+    const CONTRACT_ADDRESS = "0x80f45DD1C2ADfeCe05d4Ce516A6a4A2bFa043952";
+    const USDC_ADDRESS = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
+    const BASE_SEPOLIA_HEX = "0x14a34"; // 84532
+    const USDC_DECIMALS = 6;
+
+    const GROUP_POT_ABI = [
+      "function usdc() view returns (address)",
+      "function creator() view returns (address)",
+      "function members(uint256) view returns (address)",
+      "function isMember(address) view returns (bool)",
+      "function contributed(address) view returns (uint256)",
+      "function gameWins(address) view returns (uint256)",
+      "function safeVaultBalance() view returns (uint256)",
+      "function gamePotBalance() view returns (uint256)",
+      "function expenses(uint256) view returns (string title, address recipient, uint256 amount, uint256 approvals, bool executed)",
+      "function hasApproved(uint256, address) view returns (bool)",
+      "function currentKing() view returns (address)",
+      "function kingBid() view returns (uint256)",
+      "function kingDeadline() view returns (uint256)",
+      "function joinGroup()",
+      "function addMember(address _newMember)",
+      "function deposit(uint256 _amount)",
+      "function proposeExpense(string _title, address _recipient, uint256 _amount)",
+      "function approveExpense(uint256 _expenseId)",
+      "function claimThrone(uint256 _bidAmount)",
+      "function claimKingPrize()",
+      "function getMembers() view returns (address[])",
+      "function getExpensesCount() view returns (uint256)"
+    ];
+
+    const ERC20_ABI = [
+      "function approve(address spender, uint256 amount) returns (bool)",
+      "function allowance(address owner, address spender) view returns (uint256)",
+      "function balanceOf(address account) view returns (uint256)"
+    ];
+
+    let provider, signer, userAddress, groupPot, usdc;
+
+    const log = (msg) => {
+      document.getElementById("log").textContent = msg;
+    };
+
+    const fmtUsdc = (raw) => Number(ethers.formatUnits(raw, USDC_DECIMALS)).toLocaleString("en-US", {
+      maximumFractionDigits: 6
+    });
+
+    const parseUsdc = (str) => ethers.parseUnits(str.trim(), USDC_DECIMALS);
+
+    async function ensureBaseSepolia() {
+      if (!window.ethereum) throw new Error("MetaMask не е открит в браузъра.");
+      const chainId = await window.ethereum.request({ method: "eth_chainId" });
+      if (chainId !== BASE_SEPOLIA_HEX) {
+        await window.ethereum.request({
+          method: "wallet_switchEthereumChain",
+          params: [{ chainId: BASE_SEPOLIA_HEX }]
+        });
+      }
+    }
+
+    async function ensureUsdcAllowance(amountRaw) {
+      const currentAllowance = await usdc.allowance(userAddress, CONTRACT_ADDRESS);
+      if (currentAllowance < amountRaw) {
+        log("Одобряване на USDC allowance в MetaMask...");
+        const appTx = await usdc.approve(CONTRACT_ADDRESS, amountRaw);
         await appTx.wait();
       }
-      const tx = await contract.executeExpense(id);
-      await tx.wait();
-      out("Executed expense #" + id + "! Tx: " + tx.hash);
-    } catch (e) {
-      out(e.message || String(e));
     }
-  };
 
-  document.getElementById("inspectBtn").onclick = async () => {
-    try {
-      if (!contract) throw new Error("Connect wallet first.");
-      const id = Number(document.getElementById("expenseId").value);
-      const exp = await contract.expenses(id);
-      out(JSON.stringify({
-        title: exp.title,
-        recipient: exp.recipient,
-        amountUsdc: ethers.formatUnits(exp.amount, 6),
-        approvals: exp.approvals.toString(),
-        executed: exp.executed
-      }, null, 2));
-    } catch (e) {
-      out(e.message || String(e));
+    async function refreshState() {
+      if (!groupPot) return;
+      const [safeVal, gameVal, membersArr, king, bid, deadline, bal] = await Promise.all([
+        groupPot.safeVaultBalance(),
+        groupPot.gamePotBalance(),
+        groupPot.getMembers(),
+        groupPot.currentKing(),
+        groupPot.kingBid(),
+        groupPot.kingDeadline(),
+        usdc.balanceOf(userAddress)
+      ]);
+
+      const memberStatus = await groupPot.isMember(userAddress);
+
+      document.getElementById("safeVault").textContent = `${fmtUsdc(safeVal)} USDC`;
+      document.getElementById("gamePot").textContent = `${fmtUsdc(gameVal)} USDC`;
+      document.getElementById("membersCount").textContent = `${membersArr.length}`;
+      document.getElementById("usdcBal").textContent = `${fmtUsdc(bal)} USDC`;
+      document.getElementById("memberBadge").textContent = memberStatus ? "член на групата" : "не е член";
+
+      document.getElementById("currentKing").textContent =
+        king === ethers.ZeroAddress ? "Няма активен крал" : king;
+      document.getElementById("kingBid").textContent = `${fmtUsdc(bid)} USDC`;
+      document.getElementById("kingDeadline").textContent =
+        Number(deadline) > 0 ? new Date(Number(deadline) * 1000).toLocaleString() : "—";
     }
-  };
-</script>
+
+    async function loadExpenses() {
+      if (!groupPot) return;
+      const count = Number(await groupPot.getExpensesCount());
+      const container = document.getElementById("expensesList");
+      if (count === 0) {
+        container.innerHTML = "<div style='color:#94a3b8'>Няма предложени разходи.</div>";
+        return;
+      }
+      const items = [];
+      for (let i = 0; i < count; i++) {
+        const exp = await groupPot.expenses(i);
+        items.push(`
+          <div class="expense-item">
+            <div><strong>#${i} — ${escapeHtml(exp.title)}</strong> (${exp.executed ? "Изплатен" : "Чака одобрения"})</div>
+            <div>Получател: <code>${exp.recipient}</code></div>
+            <div>Сума: <strong>${fmtUsdc(exp.amount)} USDC</strong> | Одобрения: <strong>${exp.approvals.toString()}</strong></div>
+          </div>
+        `);
+      }
+      container.innerHTML = items.join("");
+    }
+
+    function escapeHtml(s) {
+      return s.replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[c]));
+    }
+
+    async function runAction(fn, successMsg) {
+      try {
+        if (!groupPot) throw new Error("Първо натисни Connect MetaMask.");
+        const tx = await fn();
+        log(`Транзакцията е изпратена: ${tx.hash}\nЧака потвърждение...`);
+        await tx.wait();
+        log(`${successMsg}\nTx: ${tx.hash}`);
+        await refreshState();
+        await loadExpenses();
+      } catch (e) {
+        log(`Грешка: ${e.shortMessage || e.message || String(e)}`);
+      }
+    }
+
+    document.getElementById("connectBtn").onclick = async () => {
+      try {
+        await ensureBaseSepolia();
+        provider = new ethers.BrowserProvider(window.ethereum);
+        await provider.send("eth_requestAccounts", []);
+        signer = await provider.getSigner();
+        userAddress = await signer.getAddress();
+        groupPot = new ethers.Contract(CONTRACT_ADDRESS, GROUP_POT_ABI, signer);
+        usdc = new ethers.Contract(USDC_ADDRESS, ERC20_ABI, signer);
+        document.getElementById("account").textContent = userAddress;
+        log("Свързан към Base Sepolia.");
+        await refreshState();
+        await loadExpenses();
+      } catch (e) {
+        log(`Грешка при свързване: ${e.shortMessage || e.message || String(e)}`);
+      }
+    };
+
+    document.getElementById("refreshBtn").onclick = async () => {
+      try {
+        await refreshState();
+        await loadExpenses();
+        log("Данните са обновени.");
+      } catch (e) {
+        log(`Грешка: ${e.shortMessage || e.message || String(e)}`);
+      }
+    };
+
+    document.getElementById("joinBtn").onclick = () =>
+      runAction(() => groupPot.joinGroup(), "Успешно се присъедини към групата.");
+
+    document.getElementById("addMemberBtn").onclick = () => {
+      const addr = document.getElementById("newMemberAddr").value.trim();
+      return runAction(() => groupPot.addMember(addr), `Добавен член: ${addr}`);
+    };
+
+    document.getElementById("depositBtn").onclick = async () => {
+      try {
+        if (!groupPot) throw new Error("Първо натисни Connect MetaMask.");
+        const amountRaw = parseUsdc(document.getElementById("depositAmount").value);
+        await ensureUsdcAllowance(amountRaw);
+        await runAction(() => groupPot.deposit(amountRaw), "Успешен депозит (90% Safe / 10% Game).");
+      } catch (e) {
+        log(`Грешка: ${e.shortMessage || e.message || String(e)}`);
+      }
+    };
+
+    document.getElementById("claimThroneBtn").onclick = async () => {
+      try {
+        if (!groupPot) throw new Error("Първо натисни Connect MetaMask.");
+        const bidRaw = parseUsdc(document.getElementById("bidAmount").value);
+        await ensureUsdcAllowance(bidRaw);
+        await runAction(() => groupPot.claimThrone(bidRaw), "Вече си новият Крал на хазната (таймер: 1 час).");
+      } catch (e) {
+        log(`Грешка: ${e.shortMessage || e.message || String(e)}`);
+      }
+    };
+
+    document.getElementById("claimPrizeBtn").onclick = () =>
+      runAction(() => groupPot.claimKingPrize(), "Наградата от Game Pot е изтеглена.");
+
+    document.getElementById("proposeBtn").onclick = () => {
+      const title = document.getElementById("expTitle").value.trim();
+      const recipient = document.getElementById("expRecipient").value.trim();
+      const amountRaw = parseUsdc(document.getElementById("expAmount").value);
+      return runAction(() => groupPot.proposeExpense(title, recipient, amountRaw), "Разходът е предложен.");
+    };
+
+    document.getElementById("approveExpBtn").onclick = () => {
+      const id = BigInt(document.getElementById("expIdInput").value);
+      return runAction(() => groupPot.approveExpense(id), `Гласувано за разход #${id}.`);
+    };
+
+    document.getElementById("loadExpensesBtn").onclick = loadExpenses;
+  </script>
+</body>
 </html>
