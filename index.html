@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="bg">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GroupPot USDC — Base Sepolia</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; background: #0f172a; color: #e2e8f0; }
+  button, input { padding: .55rem .75rem; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; margin: .25rem 0; }
+  button { background: #2563eb; border-color: #3b82f6; cursor: pointer; }
+  .card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem; margin: 1rem 0; }
+  code { word-break: break-all; color: #93c5fd; }
+</style>
+
+<h1>GroupPot USDC</h1>
+<div class="card">
+  <div>Contract: <code id="contractAddr">0x80f45DD1C2ADfeCe05d4Ce516A6a4A2bFa043952</code></div>
+  <div>Network: <strong>Base Sepolia (84532)</strong></div>
+  <div>Account: <code id="account">Not connected</code></div>
+  <button id="connectBtn">Connect MetaMask</button>
+</div>
+
+<div class="card">
+  <h2>Create Expense (USDC)</h2>
+  <input id="title" placeholder="Title (e.g. Pizza)" style="width:100%"><br>
+  <input id="recipient" placeholder="Recipient 0x..." style="width:100%"><br>
+  <input id="amountUsdc" placeholder="Amount in USDC (e.g. 10.5)" style="width:100%"><br>
+  <button id="createBtn">Propose Expense</button>
+</div>
+
+<div class="card">
+  <h2>Expense Actions by ID</h2>
+  <input id="expenseId" type="number" min="0" value="0" style="width:120px">
+  <button id="approveBtn">Approve</button>
+  <button id="executeBtn">Execute</button>
+  <button id="inspectBtn">Read Expense</button>
+  <pre id="output" style="white-space:pre-wrap;margin-top:.75rem"></pre>
+</div>
+
+<script type="module">
+  import { ethers } from "https://cdn.jsdelivr.net/npm/ethers@6.13.4/+esm";
+
+  const CONTRACT_ADDRESS = "0x80f45DD1C2ADfeCe05d4Ce516A6a4A2bFa043952";
+  const USDC_ADDRESS = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
+  const BASE_SEPOLIA_HEX = "0x14a34"; // 84532
+
+  // Провери дали имената и параметрите съвпадат с твоя GroupPotUSDC.sol
+  const ABI = [
+    "function usdc() view returns (address)",
+    "function creator() view returns (address)",
+    "function expenses(uint256) view returns (string title, address recipient, uint256 amount, uint256 approvals, bool executed)",
+    "function createExpense(string title, address recipient, uint256 amount) returns (uint256)",
+    "function approveExpense(uint256 expenseId)",
+    "function executeExpense(uint256 expenseId)"
+  ];
+
+  const ERC20_ABI = [
+    "function approve(address spender, uint256 amount) returns (bool)",
+    "function allowance(address owner, address spender) view returns (uint256)",
+    "function balanceOf(address account) view returns (uint256)"
+  ];
+
+  let provider, signer, contract;
+  const out = (msg) => { document.getElementById("output").textContent = msg; };
+
+  async function ensureBaseSepolia() {
+    if (!window.ethereum) throw new Error("MetaMask is not installed.");
+    const chainId = await window.ethereum.request({ method: "eth_chainId" });
+    if (chainId !== BASE_SEPOLIA_HEX) {
+      await window.ethereum.request({
+        method: "wallet_switchEthereumChain",
+        params: [{ chainId: BASE_SEPOLIA_HEX }]
+      });
+    }
+  }
+
+  document.getElementById("connectBtn").onclick = async () => {
+    try {
+      await ensureBaseSepolia();
+      provider = new ethers.BrowserProvider(window.ethereum);
+      await provider.send("eth_requestAccounts", []);
+      signer = await provider.getSigner();
+      contract = new ethers.Contract(CONTRACT_ADDRESS, ABI, signer);
+      document.getElementById("account").textContent = await signer.getAddress();
+      out("Connected to Base Sepolia.");
+    } catch (e) {
+      out(e.message || String(e));
+    }
+  };
+
+  document.getElementById("createBtn").onclick = async () => {
+    try {
+      if (!contract) throw new Error("Connect wallet first.");
+      const title = document.getElementById("title").value.trim();
+      const recipient = document.getElementById("recipient").value.trim();
+      const amount = ethers.parseUnits(document.getElementById("amountUsdc").value.trim(), 6); // USDC има 6 десетични знака
+      const tx = await contract.createExpense(title, recipient, amount);
+      out("Sending tx: " + tx.hash);
+      await tx.wait();
+      out("Expense created! Tx: " + tx.hash);
+    } catch (e) {
+      out(e.message || String(e));
+    }
+  };
+
+  document.getElementById("approveBtn").onclick = async () => {
+    try {
+      if (!contract) throw new Error("Connect wallet first.");
+      const id = Number(document.getElementById("expenseId").value);
+      const tx = await contract.approveExpense(id);
+      await tx.wait();
+      out("Approved expense #" + id);
+    } catch (e) {
+      out(e.message || String(e));
+    }
+  };
+
+  document.getElementById("executeBtn").onclick = async () => {
+    try {
+      if (!contract) throw new Error("Connect wallet first.");
+      const id = Number(document.getElementById("expenseId").value);
+      const usdc = new ethers.Contract(USDC_ADDRESS, ERC20_ABI, signer);
+      const exp = await contract.expenses(id);
+      const ownerAddr = await signer.getAddress();
+      const currentAllowance = await usdc.allowance(ownerAddr, CONTRACT_ADDRESS);
+      if (currentAllowance < exp.amount) {
+        const appTx = await usdc.approve(CONTRACT_ADDRESS, exp.amount);
+        out("Approving USDC allowance... " + appTx.hash);
+        await appTx.wait();
+      }
+      const tx = await contract.executeExpense(id);
+      await tx.wait();
+      out("Executed expense #" + id + "! Tx: " + tx.hash);
+    } catch (e) {
+      out(e.message || String(e));
+    }
+  };
+
+  document.getElementById("inspectBtn").onclick = async () => {
+    try {
+      if (!contract) throw new Error("Connect wallet first.");
+      const id = Number(document.getElementById("expenseId").value);
+      const exp = await contract.expenses(id);
+      out(JSON.stringify({
+        title: exp.title,
+        recipient: exp.recipient,
+        amountUsdc: ethers.formatUnits(exp.amount, 6),
+        approvals: exp.approvals.toString(),
+        executed: exp.executed
+      }, null, 2));
+    } catch (e) {
+      out(e.message || String(e));
+    }
+  };
+</script>
+</html>
